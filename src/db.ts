@@ -105,6 +105,56 @@ CREATE TABLE IF NOT EXISTS terminal_read_guards (
   PRIMARY KEY (project_id, transport_id, actor_id, pane_id)
 );
 
+CREATE TABLE IF NOT EXISTS content_items (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  source_type TEXT NOT NULL CHECK (source_type IN ('text', 'url', 'file')),
+  source_ref TEXT,
+  source_hash TEXT NOT NULL,
+  asset_path TEXT,
+  media_type TEXT,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  tags_text TEXT NOT NULL DEFAULT '',
+  proposed_actions_json TEXT NOT NULL DEFAULT '[]',
+  processing_status TEXT NOT NULL CHECK (processing_status IN ('ready', 'pending', 'failed')),
+  status TEXT NOT NULL CHECK (status IN ('inbox', 'reviewed', 'promoted', 'archived')),
+  created_by_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+  reviewed_by_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+  reviewed_at TEXT,
+  promoted_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(project_id, source_hash)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS content_items_fts USING fts5(
+  title,
+  body,
+  summary,
+  tags_text,
+  content='content_items',
+  content_rowid='rowid',
+  tokenize='unicode61 tokenchars ''_./:-'''
+);
+
+CREATE TRIGGER IF NOT EXISTS content_items_ai AFTER INSERT ON content_items BEGIN
+  INSERT INTO content_items_fts(rowid, title, body, summary, tags_text)
+  VALUES (new.rowid, new.title, new.body, new.summary, new.tags_text);
+END;
+CREATE TRIGGER IF NOT EXISTS content_items_ad AFTER DELETE ON content_items BEGIN
+  INSERT INTO content_items_fts(content_items_fts, rowid, title, body, summary, tags_text)
+  VALUES ('delete', old.rowid, old.title, old.body, old.summary, old.tags_text);
+END;
+CREATE TRIGGER IF NOT EXISTS content_items_au AFTER UPDATE ON content_items BEGIN
+  INSERT INTO content_items_fts(content_items_fts, rowid, title, body, summary, tags_text)
+  VALUES ('delete', old.rowid, old.title, old.body, old.summary, old.tags_text);
+  INSERT INTO content_items_fts(rowid, title, body, summary, tags_text)
+  VALUES (new.rowid, new.title, new.body, new.summary, new.tags_text);
+END;
+
 CREATE TABLE IF NOT EXISTS search_documents (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -146,6 +196,8 @@ CREATE INDEX IF NOT EXISTS idx_events_project_created ON events(project_id, crea
 CREATE INDEX IF NOT EXISTS idx_decisions_project_status ON decisions(project_id, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_handoffs_project_created ON handoffs(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_terminal_guards_read_at ON terminal_read_guards(project_id, read_at);
+CREATE INDEX IF NOT EXISTS idx_content_project_status ON content_items(project_id, status, updated_at);
+CREATE INDEX IF NOT EXISTS idx_content_project_processing ON content_items(project_id, processing_status, updated_at);
 `;
 
 export interface DatabaseHandle {
@@ -161,6 +213,9 @@ export function openDatabase(rootPath: string): DatabaseHandle {
     fs.renameSync(legacyDataDir, dataDir);
   }
   fs.mkdirSync(path.join(dataDir, "handoffs"), { recursive: true, mode: 0o700 });
+  const contentDir = path.join(dataDir, "content");
+  fs.mkdirSync(contentDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(contentDir, 0o700);
   const legacyDbPath = path.join(dataDir, "devrelay.db");
   const dbPath = path.join(dataDir, "agentrelay.db");
   if (!fs.existsSync(dbPath) && fs.existsSync(legacyDbPath)) {

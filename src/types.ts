@@ -77,6 +77,40 @@ export interface ScopeClaimRecord {
   createdAt: string;
 }
 
+export type ContentSourceType = "text" | "url" | "file";
+
+export type ContentProcessingStatus = "ready" | "pending" | "failed";
+
+export type ContentStatus = "inbox" | "reviewed" | "promoted" | "archived";
+
+export interface ContentItemRecord {
+  id: string;
+  projectId: string;
+  sourceType: ContentSourceType;
+  sourceRef: string | null;
+  sourceHash: string;
+  assetPath: string | null;
+  mediaType: string | null;
+  title: string;
+  body: string;
+  summary: string;
+  tags: string[];
+  proposedActions: string[];
+  processingStatus: ContentProcessingStatus;
+  status: ContentStatus;
+  createdBySessionId: string | null;
+  reviewedBySessionId: string | null;
+  reviewedAt: string | null;
+  promotedTaskId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContentSearchResult extends ContentItemRecord {
+  excerpt: string;
+  rank: number;
+}
+
 export interface SearchResult {
   kind: "event" | "decision" | "handoff";
   sourceId: string;

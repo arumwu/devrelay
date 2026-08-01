@@ -3,14 +3,20 @@ import { Command, Option } from "commander";
 import { serveStdio } from "./mcp.js";
 import { ProjectStore } from "./store.js";
 import { TerminalService, TerminalTransport } from "./terminal.js";
-import type { AgentType, EventType, SearchResult } from "./types.js";
+import type {
+  AgentType,
+  ContentSourceType,
+  ContentStatus,
+  EventType,
+  SearchResult,
+} from "./types.js";
 import { AGENTRELAY_VERSION } from "./version.js";
 
 function print(value: unknown): void {
   process.stdout.write(`${typeof value === "string" ? value : JSON.stringify(value, null, 2)}\n`);
 }
 
-function collect(value: string, previous: string[]): string[] {
+function collect(value: string, previous: string[] = []): string[] {
   return [...previous, value];
 }
 
@@ -52,7 +58,7 @@ function auditContext(options: { agentSession?: string; taskId?: string }): {
 
 const program = new Command()
   .name("agentrelay")
-  .description("Local-first coordination, shared project memory, and live tmux transport for coding agents.")
+  .description("Local-first coordination, reviewed content intake, shared project memory, and live tmux transport for coding agents.")
   .version(AGENTRELAY_VERSION)
   .option("-r, --repo <path>", "Workspace or Git repository to coordinate", process.cwd());
 
@@ -201,6 +207,113 @@ program
   .action((query: string, options: { limit: string; kind: SearchResult["kind"][] }) => {
     const repo = program.opts<{ repo: string }>().repo;
     print(withStore(repo, (store) => store.searchMemory(query, Number(options.limit), options.kind)));
+  });
+
+program
+  .command("ingest-content")
+  .description("Store text, a URL reference, or a workspace-local file in the content inbox")
+  .addOption(
+    new Option("--source-type <type>", "text, url, or file")
+      .choices(["text", "url", "file"])
+      .makeOptionMandatory(),
+  )
+  .option("--source-ref <value>", "URL or workspace-relative file path")
+  .option("--text <text>", "Inline or already-extracted text")
+  .option("--title <title>", "Content title")
+  .option("--media-type <type>", "MIME type override")
+  .option("--summary <summary>", "Short summary")
+  .option("--tag <tag>", "Content tag", collect)
+  .option("--proposed-action <action>", "Possible follow-up action", collect)
+  .option("--session <uuid>", "Active AgentRelay session for audit attribution")
+  .action((options: {
+    sourceType: ContentSourceType;
+    sourceRef?: string;
+    text?: string;
+    title?: string;
+    mediaType?: string;
+    summary?: string;
+    tag?: string[];
+    proposedAction?: string[];
+    session?: string;
+  }) => {
+    const repo = program.opts<{ repo: string }>().repo;
+    print(withStore(repo, (store) => store.ingestContent({
+      sourceType: options.sourceType,
+      ...(options.sourceRef ? { sourceRef: options.sourceRef } : {}),
+      ...(options.text !== undefined ? { text: options.text } : {}),
+      ...(options.title ? { title: options.title } : {}),
+      ...(options.mediaType ? { mediaType: options.mediaType } : {}),
+      ...(options.summary !== undefined ? { summary: options.summary } : {}),
+      ...(options.tag ? { tags: options.tag } : {}),
+      ...(options.proposedAction ? { proposedActions: options.proposedAction } : {}),
+      ...(options.session ? { sessionId: options.session } : {}),
+    })));
+  });
+
+program
+  .command("search-content")
+  .description("Search content, or omit the query to list newest inbox items")
+  .argument("[query]", "Full-text search query")
+  .option("--limit <count>", "Maximum results", "10")
+  .option("--status <status>", "inbox, reviewed, promoted, or archived", collect, [])
+  .action((query: string | undefined, options: { limit: string; status: ContentStatus[] }) => {
+    const repo = program.opts<{ repo: string }>().repo;
+    print(withStore(repo, (store) => store.searchContent(query, Number(options.limit), options.status)));
+  });
+
+program
+  .command("review-content")
+  .description("Approve or archive an untrusted content inbox item")
+  .argument("<content-id>", "Content UUID")
+  .addOption(
+    new Option("--decision <decision>", "approve or archive")
+      .choices(["approve", "archive"])
+      .makeOptionMandatory(),
+  )
+  .option("--title <title>", "Corrected content title")
+  .option("--summary <summary>", "Corrected summary")
+  .option("--tag <tag>", "Replacement content tag", collect)
+  .option("--proposed-action <action>", "Replacement possible action", collect)
+  .option("--session <uuid>", "Active AgentRelay session for audit attribution")
+  .action((contentId: string, options: {
+    decision: "approve" | "archive";
+    title?: string;
+    summary?: string;
+    tag?: string[];
+    proposedAction?: string[];
+    session?: string;
+  }) => {
+    const repo = program.opts<{ repo: string }>().repo;
+    print(withStore(repo, (store) => store.reviewContent({
+      contentId,
+      decision: options.decision,
+      ...(options.title ? { title: options.title } : {}),
+      ...(options.summary !== undefined ? { summary: options.summary } : {}),
+      ...(options.tag ? { tags: options.tag } : {}),
+      ...(options.proposedAction ? { proposedActions: options.proposedAction } : {}),
+      ...(options.session ? { sessionId: options.session } : {}),
+    })));
+  });
+
+program
+  .command("promote-content")
+  .description("Create an open AgentRelay task from an approved content item")
+  .argument("<content-id>", "Content UUID")
+  .option("--title <title>", "Task title override")
+  .option("--description <description>", "Task description override")
+  .option("--session <uuid>", "Active AgentRelay session for audit attribution")
+  .action((contentId: string, options: {
+    title?: string;
+    description?: string;
+    session?: string;
+  }) => {
+    const repo = program.opts<{ repo: string }>().repo;
+    print(withStore(repo, (store) => store.promoteContentToTask({
+      contentId,
+      ...(options.title ? { title: options.title } : {}),
+      ...(options.description ? { description: options.description } : {}),
+      ...(options.session ? { sessionId: options.session } : {}),
+    })));
   });
 
 program

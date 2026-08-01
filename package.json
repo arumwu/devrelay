@@ -1,7 +1,7 @@
 {
   "name": "@arumwu/agentrelay",
-  "version": "0.4.0",
-  "description": "Local-first coordination, shared project memory, and live tmux transport for coding agents.",
+  "version": "0.5.0",
+  "description": "Local-first coordination, reviewed content intake, shared project memory, and live tmux transport for coding agents.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,6 +17,7 @@
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "SECURITY.md",
     "LICENSE",
     "LICENSES",
@@ -41,7 +42,8 @@
     "tmux",
     "terminal",
     "handoff",
-    "project-memory"
+    "project-memory",
+    "content-inbox"
   ],
   "license": "Apache-2.0",
   "repository": {
@@ -53,10 +55,10 @@
   },
   "homepage": "https://github.com/arumwu/agentrelay#readme",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.30.0",
     "better-sqlite3": "^12.11.1",
     "commander": "^14.0.3",
-    "minimatch": "^10.2.4",
+    "minimatch": "^10.2.6",
     "zod": "^4.4.3"
   },
   "devDependencies": {

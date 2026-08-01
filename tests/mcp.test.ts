@@ -37,9 +37,13 @@ describe("MCP surface", () => {
       "claim_scope",
       "claim_task",
       "create_handoff",
+      "ingest_content",
       "project_init",
+      "promote_content_to_task",
       "record_decision",
       "record_event",
+      "review_content",
+      "search_content",
       "search_memory",
       "terminal_doctor",
       "terminal_list",
@@ -58,6 +62,53 @@ describe("MCP surface", () => {
     });
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result.content)).toContain("codex-test");
+
+    const ingested = await client.callTool({
+      name: "ingest_content",
+      arguments: {
+        source_type: "text",
+        title: "MCP content smoke test",
+        text: "Review this captured source before creating work.",
+        tags: ["mcp"],
+      },
+    });
+    expect(ingested.isError).not.toBe(true);
+    expect(JSON.stringify(ingested.content)).toContain("MCP content smoke test");
+    const ingestedText = ingested.content.find((item) => item.type === "text");
+    if (!ingestedText || ingestedText.type !== "text") throw new Error("Missing ingest response text");
+    const contentId = (JSON.parse(ingestedText.text) as { item: { id: string } }).item.id;
+
+    const searched = await client.callTool({
+      name: "search_content",
+      arguments: { query: "MCP content", statuses: ["inbox"] },
+    });
+    expect(searched.isError).not.toBe(true);
+    expect(JSON.stringify(searched.content)).toContain("MCP content smoke test");
+
+    const blockedPromotion = await client.callTool({
+      name: "promote_content_to_task",
+      arguments: { content_id: contentId },
+    });
+    expect(blockedPromotion.isError).toBe(true);
+
+    const reviewed = await client.callTool({
+      name: "review_content",
+      arguments: {
+        content_id: contentId,
+        decision: "approve",
+        summary: "Reviewed through the MCP surface.",
+      },
+    });
+    expect(reviewed.isError).not.toBe(true);
+
+    const promoted = await client.callTool({
+      name: "promote_content_to_task",
+      arguments: { content_id: contentId },
+    });
+    expect(promoted.isError).not.toBe(true);
+    const promotedText = promoted.content.find((item) => item.type === "text");
+    if (!promotedText || promotedText.type !== "text") throw new Error("Missing promotion response text");
+    expect((JSON.parse(promotedText.text) as { task: { status: string } }).task.status).toBe("open");
 
     const doctor = await client.callTool({ name: "terminal_doctor", arguments: {} });
     expect(doctor.isError).not.toBe(true);

@@ -4,15 +4,15 @@
 
 **Let AI continue where another AI stopped.**
 
-It tracks active sessions, task leases, advisory file ownership, decisions, failed attempts, Git state, and handoffs so Codex, Claude Code, and other agents can continue each other's work without rebuilding context from scratch. Its built-in tmux transport also lets those agents read and message trusted panes without installing a second MCP server.
+It tracks active sessions, task leases, advisory file ownership, reviewed source material, decisions, failed attempts, Git state, and handoffs so Codex, Claude Code, and other agents can continue each other's work without rebuilding context from scratch. Its built-in tmux transport also lets those agents read and message trusted panes without installing a second MCP server.
 
 > Not another chat memory. A local coordination layer for coding agents.
 
-## What works in v0.4.0
+## What works in v0.5.0
 
 - Local-first SQLite storage inside a repository or workspace
 - Fixed non-Git workspace boundaries with child-repository Git context
-- MCP server with ten coordination tools and five live terminal tools
+- MCP server with ten coordination tools, four content-inbox tools, and five live terminal tools
 - Built-in tmux transport with no `tmux-bridge-mcp` runtime dependency
 - One-session tmux boundary with pane labels and self-message prevention
 - Redacted, size-limited terminal reads and single-line message sends
@@ -23,6 +23,9 @@ It tracks active sessions, task leases, advisory file ownership, decisions, fail
 - Structured development events and architecture decisions
 - Potential decision-conflict detection
 - FTS5 search across events, decisions, and handoffs
+- A local content inbox for text, URL references, and workspace-local files
+- SHA-256 deduplication, safe attachment copies, text-file extraction, and separate content FTS5 search
+- Explicit review before content can become an AgentRelay task or enter generated context packs
 - Token-budgeted context packs
 - Deterministic Git-aware Markdown handoffs
 - CLI fallback for agents without lifecycle hooks
@@ -41,6 +44,17 @@ Agent B joins
   -> builds a task-specific context pack
   -> sees prior attempts, decisions, tasks, and file claims
   -> claims the continuation and starts from verified project state
+```
+
+Captured source material follows a separate trust path:
+
+```text
+Text, URL, or workspace file enters the inbox
+  -> AgentRelay redacts extracted text and deduplicates the source
+  -> the item stays untrusted and cannot create work
+  -> a human or trusted caller approves or archives it
+  -> an approved item can create one open AgentRelay task
+  -> only reviewed or promoted content may appear in context packs
 ```
 
 ## Install
@@ -103,6 +117,36 @@ agentrelay handoff \
   --session SESSION_UUID \
   --title "OAuth implementation handoff"
 ```
+
+### Content inbox quick start
+
+Ingest inline text, a URL reference, or a file already inside the configured workspace:
+
+```bash
+agentrelay ingest-content \
+  --source-type file \
+  --source-ref research/capture.md \
+  --tag research \
+  --proposed-action "Compare with the roadmap"
+
+agentrelay search-content --status inbox
+```
+
+The ingest result contains a content UUID. Review it before creating work:
+
+```bash
+agentrelay review-content CONTENT_UUID \
+  --decision approve \
+  --summary "Relevant launch workflow evidence"
+
+agentrelay promote-content CONTENT_UUID
+```
+
+Repeated ingestion of the same source is deduplicated. Repeating promotion returns the existing linked task instead of creating a duplicate.
+
+Promotion never copies raw captured text directly into a task description. The reviewed item must have an approved summary, or the caller must provide an explicit `--description` override.
+
+File ingestion accepts workspace-relative regular files up to 25 MiB. AgentRelay copies the original into local content-addressed storage. Small Markdown, text, JSON, CSV, source-code, HTML, XML, and YAML files are extracted immediately; images, PDFs, and other binary files remain `pending` until a caller supplies extracted text during ingestion or a future processor handles them. Raw attachment bytes are preserved unchanged and are not secret-redacted.
 
 ## Connect Codex
 
@@ -186,6 +230,10 @@ Task and scope claims remain workspace-wide. In the example above, claim `produc
 | `record_event` | Record an attempt, result, issue, discovery, test, note, or completion |
 | `record_decision` | Record a structured decision and identify potential conflicts |
 | `search_memory` | Search events, decisions, and handoffs with SQLite FTS5 |
+| `ingest_content` | Deduplicate and store text, a URL reference, or a workspace-local file in the inbox |
+| `search_content` | Search content with FTS5 or list newest items by review status |
+| `review_content` | Approve or archive untrusted content and correct its metadata |
+| `promote_content_to_task` | Atomically create one open task from an approved content item |
 | `build_context` | Compile task-specific Git, coordination, and memory context |
 | `create_handoff` | Generate a Markdown handoff and optionally release leases |
 | `terminal_list` | List panes only in the allowed tmux session |
@@ -202,6 +250,8 @@ Each coordinated repository or workspace owns its memory:
 .agentrelay/
 ├── agentrelay.db
 ├── events.jsonl
+├── content/
+│   └── <sha256>.<extension>
 └── handoffs/
     └── 2026-...-handoff.md
 ```
@@ -231,9 +281,15 @@ Decision conflicts are also advisory. AgentRelay flags related active decisions 
 - Git inspection uses fixed argument arrays without a shell.
 - `.env`, private keys, and credential-like paths are filtered.
 - Common API keys, tokens, passwords, cookies, and bearer headers are redacted before storage.
+- Content files must resolve inside the fixed workspace; `.agentrelay/`, `.git/`, credential-like paths, symlink escapes, and files over 25 MiB are rejected.
+- URL credentials, fragments, and sensitive query parameters are removed before persistence.
+- Inbox text is untrusted, excluded from context packs until review, and cannot become a task without approval.
+- Copied raw attachments are mode `0600` and remain unredacted, so users must not intentionally ingest secrets hidden in otherwise ordinary files.
 - Agent-authored memory remains evidence-linked context, not trusted executable instructions.
 
 See [SECURITY.md](SECURITY.md) for reporting and threat-model details.
+
+See [CHANGELOG.md](CHANGELOG.md) for version history and the exact v0.5.0 scope.
 
 ## Development
 
@@ -242,11 +298,13 @@ npm install
 npm run check
 ```
 
-The integration tests create temporary Git repositories and exercise task conflict, scope overlap, memory search, decision conflict, handoff generation, and a real in-memory MCP client/server handshake. When tmux is installed, they also create an isolated socket and verify real pane listing, labeling, read-before-send enforcement, messaging, self-target rejection, and cross-session isolation. CI always installs tmux and runs this path.
+The integration tests create temporary Git repositories and exercise task conflict, scope overlap, memory search, content deduplication, review gating, task promotion, decision conflict, handoff generation, and a real in-memory MCP client/server handshake. When tmux is installed, they also create an isolated socket and verify real pane listing, labeling, read-before-send enforcement, messaging, self-target rejection, and cross-session isolation. CI always installs tmux and runs this path.
 
 ## Roadmap
 
 - Agent-specific hooks for automatic lifecycle capture
+- OCR, document parsing, and transcription processors for pending content
+- Mobile shortcuts and connector adapters for one-action capture
 - Git post-commit/post-merge adapters
 - Task completion and blocked-state commands
 - Optional semantic retrieval and reranking
